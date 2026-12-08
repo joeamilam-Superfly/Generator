@@ -86,7 +86,7 @@
   #login-screen button:hover, .btn:hover { opacity: 0.9; }
   #login-error { color: var(--danger); font-size: 13px; min-height: 18px; }
 
-  .table-wrap { border: 1px solid var(--line); border-radius: var(--radius); }
+  .table-wrap { border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
   table { width: 100%; border-collapse: separate; border-spacing: 0; background: white; }
   th, td { text-align: left; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--line); }
   th { background: #fafbfc; font-weight: 600; color: var(--ink-soft); font-size: 12px; text-transform: uppercase; letter-spacing: 0.3px; position: sticky; top: 0; z-index: 5; box-shadow: 0 1px 0 var(--line); }
@@ -123,6 +123,25 @@
   #status-msg { font-size: 13px; margin-top: 10px; min-height: 16px; }
   #status-msg.error { color: var(--danger); }
   #status-msg.ok { color: var(--accent); }
+  .last-contacted { line-height: 1.35; min-width: 140px; }
+  .contact-note {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 2px;
+    max-width: 240px;
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: normal;
+  }
+  .contact-more { margin-top: 2px; font-size: 11px; color: var(--accent); }
+  .contact-entry { border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 13px; }
+  .contact-empty { color: var(--ink-soft); font-size: 13px; }
+  #contact-history-warning { color: var(--warn); font-size: 13px; margin: 0 0 8px; }
 </style>
 </head>
 <body>
@@ -161,12 +180,13 @@
         <button class="btn" onclick="loadGenerators()">Refresh</button>
         <label style="font-size:13px; display:flex; align-items:center; gap:4px;"><input type="checkbox" id="filter-show-archived" onchange="loadGenerators()">Show archived</label>
       </div>
+      <div id="contact-history-warning"></div>
       <div class="table-wrap">
       <table id="gen-table">
         <thead>
-          <tr><th>Flag</th><th>Customer</th><th>Serial #</th><th>Model</th><th>Location</th><th>Install date</th><th id="last-service-header" style="cursor:pointer;" onclick="toggleLastServiceSort()">Last service <span id="last-service-sort-arrow"></span></th></tr>
+          <tr><th>Flag</th><th>Customer</th><th>Serial #</th><th>Model</th><th>Location</th><th>Install date</th><th id="last-service-header" style="cursor:pointer;" onclick="toggleLastServiceSort()">Last service <span id="last-service-sort-arrow"></span></th><th>Last contacted</th></tr>
         </thead>
-        <tbody id="gen-tbody"><tr><td colspan="7">Loading...</td></tr></tbody>
+        <tbody id="gen-tbody"><tr><td colspan="8">Loading...</td></tr></tbody>
       </table>
       </div>
     </div>
@@ -282,6 +302,7 @@
 <script>
 let TOKEN = sessionStorage.getItem('gen_app_token') || '';
 let GENERATORS = [];
+let CONTACT_HISTORY_ERROR = '';
 
 function apiCall(path, opts = {}) {
   opts.headers = Object.assign({ 'Content-Type': 'application/json', 'x-app-token': TOKEN }, opts.headers || {});
@@ -318,6 +339,7 @@ if (TOKEN) {
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
     GENERATORS = data.generators;
+    CONTACT_HISTORY_ERROR = data.contact_history_error || '';
     renderList();
   }).catch(() => { sessionStorage.removeItem('gen_app_token'); });
 }
@@ -330,14 +352,15 @@ function switchPanel(id, btn) {
 }
 
 function loadGenerators() {
-  document.getElementById('gen-tbody').innerHTML = '<tr><td colspan="7">Loading...</td></tr>';
+  document.getElementById('gen-tbody').innerHTML = '<tr><td colspan="8">Loading...</td></tr>';
   const showArchived = document.getElementById('filter-show-archived') && document.getElementById('filter-show-archived').checked;
   const suffix = showArchived ? '?include_archived=yes' : '';
   apiCall('generators-list' + suffix).then(data => {
     GENERATORS = data.generators;
+    CONTACT_HISTORY_ERROR = data.contact_history_error || '';
     renderList();
   }).catch(err => {
-    document.getElementById('gen-tbody').innerHTML = `<tr><td colspan="7">Error: ${escapeHtml(err.message)}</td></tr>`;
+    document.getElementById('gen-tbody').innerHTML = `<tr><td colspan="8">Error: ${escapeHtml(err.message)}</td></tr>`;
   });
 }
 
@@ -374,6 +397,8 @@ function toggleLastServiceSort() {
 }
 
 function renderList() {
+  const warning = document.getElementById('contact-history-warning');
+  if (warning) warning.textContent = CONTACT_HISTORY_ERROR;
   const statusFilter = document.getElementById('filter-status').value;
   const search = document.getElementById('filter-search').value.toLowerCase();
 
@@ -407,7 +432,7 @@ function renderList() {
 
   const tbody = document.getElementById('gen-tbody');
   if (rows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7">No generators match.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">No generators match.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(g => {
@@ -423,6 +448,7 @@ function renderList() {
       <td>${escapeHtml(g.location_address || '—')}</td>
       <td>${g.install_date || '—'}</td>
       <td>${g.last_service_date || '—'}</td>
+      <td>${lastContactedCell(g)}</td>
     </tr>`;
   }).join('');
 }
@@ -470,6 +496,8 @@ function openDetail(id) {
     <p style="margin-top:14px;"><b>Last service:</b> ${g.last_service_date || 'Never recorded'}</p>
     ${g.review_notes ? `<p><b>Review notes:</b> ${escapeHtml(g.review_notes)}</p>` : ''}
 
+    ${contactHistorySection(g)}
+
     <hr>
     <h4>Log a service work order</h4>
     <div class="field"><label>Work order #</label><input id="wo-number"></div>
@@ -504,7 +532,101 @@ function openDetail(id) {
   `;
   document.getElementById('detail-modal').classList.add('active');
   loadWorkOrderHistory(g.id);
+  loadContactHistory(g.customer_id);
   loadSiblingGenerators(g);
+}
+
+function todayIsoDate() {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + month + '-' + day;
+}
+
+function lastContactedCell(g) {
+  if (!g.last_contacted_on && !g.last_contact_note) return '—';
+  const note = g.last_contact_note
+    ? `<div class="contact-note" title="${escapeHtml(g.last_contact_note)}">${escapeHtml(g.last_contact_note)}</div>`
+    : '';
+  const more = g.contact_count > 1
+    ? `<div class="contact-more">${g.contact_count} notes on file</div>`
+    : '';
+  return `<div class="last-contacted">${escapeHtml(g.last_contacted_on || '—')}${note}${more}</div>`;
+}
+
+function contactHistorySection(g) {
+  if (!g.customer_id) {
+    return `<hr><h4>Contact history</h4><p class="contact-empty">This record is not linked to a customer, so outreach notes cannot be saved here.</p>`;
+  }
+  return `
+    <hr>
+    <h4>Contact history</h4>
+    <p class="contact-empty">Add the date you reached this customer and what you did (call, email, visit). Earlier notes stay on the list, newest first.</p>
+    <div class="field-grid">
+      <div class="field"><label>Date contacted</label><input type="date" id="contact-date" value="${todayIsoDate()}"></div>
+      <div class="field"><label>What outreach was done</label><textarea id="contact-note" rows="2" placeholder="Called, emailed a quote, site visit..."></textarea></div>
+    </div>
+    <button class="btn" type="button" onclick="logContact('${g.customer_id}')">Add contact note</button>
+    <div id="contact-save-status" style="margin-top:8px; font-size:13px;"></div>
+    <div id="contact-history" style="margin-top:10px;">Loading contact history...</div>
+  `;
+}
+
+function loadContactHistory(customerId) {
+  const el = document.getElementById('contact-history');
+  if (!el || !customerId) return;
+  apiCall('contacts-list?customer_id=' + encodeURIComponent(customerId))
+    .then(data => {
+      const entries = data.contacts || [];
+      if (!entries.length) {
+        el.innerHTML = '<p class="contact-empty">No outreach logged yet.</p>';
+        return;
+      }
+      el.innerHTML = entries.map(entry => `
+        <div class="contact-entry">
+          <b>${escapeHtml(entry.contacted_on || '—')}</b>
+          <div>${escapeHtml(entry.note || '')}</div>
+        </div>`).join('');
+    })
+    .catch(err => { el.innerHTML = 'Error loading contact history: ' + escapeHtml(err.message); });
+}
+
+function logContact(customerId) {
+  const dateEl = document.getElementById('contact-date');
+  const noteEl = document.getElementById('contact-note');
+  const statusEl = document.getElementById('contact-save-status');
+  const payload = {
+    customer_id: customerId,
+    contacted_on: dateEl ? dateEl.value : '',
+    note: noteEl ? noteEl.value : '',
+  };
+  if (!payload.contacted_on || !String(payload.note).trim()) {
+    if (statusEl) {
+      statusEl.textContent = 'Enter the date and a note about the outreach.';
+      statusEl.style.color = '#b3261e';
+    }
+    return;
+  }
+  if (statusEl) {
+    statusEl.textContent = 'Saving...';
+    statusEl.style.color = '#52606d';
+  }
+  apiCall('contacts-create', { method: 'POST', body: JSON.stringify(payload) })
+    .then(() => {
+      if (statusEl) {
+        statusEl.textContent = 'Contact note added. Earlier notes are still listed below.';
+        statusEl.style.color = '#1f5f5b';
+      }
+      if (noteEl) noteEl.value = '';
+      loadContactHistory(customerId);
+      loadGenerators();
+    })
+    .catch(err => {
+      if (statusEl) {
+        statusEl.textContent = err.message;
+        statusEl.style.color = '#b3261e';
+      }
+    });
 }
 
 function loadSiblingGenerators(g) {
